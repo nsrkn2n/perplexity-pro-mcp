@@ -159,47 +159,142 @@ export class PerplexityClient {
 
   /**
    * Search with local files attached. Any file type is accepted; unknown
-   * extensions are sent as `application/octet-stream`.
+   * extensions are uploaded as `application/octet-stream`.
    */
   async searchWithFiles(
     query: string,
     filePaths: string[],
     opts?: { mode?: string; model?: string; focus?: string }
   ): Promise<SearchResult> {
+    const attachments = await this.uploadFiles(filePaths);
+    return this._search(query, opts, attachments);
+  }
+
+  /**
+   * Register local files with Perplexity, upload their bytes to the returned
+   * S3 bucket, and wait for the attachment-processing stream to finish.
+   *
+   * The ask endpoint does not accept inline/base64 file data — `attachments`
+   * must be an array of S3 object URLs obtained through this flow.
+   */
+  private async uploadFiles(filePaths: string[]): Promise<string[]> {
     const fs = await import("fs");
     const path = await import("path");
 
-    const attachments: Array<{
-      type: string;
-      name: string;
-      mime_type: string;
-      data: string;
-    }> = [];
+    type LocalFile = { filename: string; contentType: string; bytes: Buffer };
+    const local = new Map<string, LocalFile>();
+    const files: Record<string, unknown> = {};
 
     for (const fp of filePaths) {
       const abs = path.resolve(fp);
-      const data = fs.readFileSync(abs).toString("base64");
-      const ext = path.extname(abs).toLowerCase();
-      attachments.push({
-        type: "file",
-        name: path.basename(abs),
-        mime_type: MIME_MAP[ext] || "application/octet-stream",
-        data,
-      });
+      const bytes = fs.readFileSync(abs);
+      const filename = path.basename(abs);
+      const contentType = MIME_MAP[path.extname(abs).toLowerCase()] || "application/octet-stream";
+      const clientUuid = randomUUID();
+
+      local.set(clientUuid, { filename, contentType, bytes });
+      files[clientUuid] = {
+        filename,
+        content_type: contentType,
+        source: "default",
+        file_size: bytes.length,
+        force_image: false,
+        skip_parsing: false,
+        persistent_upload: false,
+      };
     }
 
-    return this._search(query, opts, attachments);
+    // 1) Ask Perplexity for presigned S3 POST fields for every file at once.
+    const createRes = await fetch(
+      `${BASE_URL}/rest/uploads/batch_create_upload_urls?version=2.18&source=default`,
+      {
+        method: "POST",
+        headers: this.headers({
+          accept: "application/json",
+          "content-type": "application/json",
+          origin: BASE_URL,
+        }),
+        body: JSON.stringify({ files }),
+      }
+    );
+    if (!createRes.ok) {
+      throw new Error(`Failed to create upload URLs: ${createRes.status} ${createRes.statusText}`);
+    }
+
+    const createData: any = await createRes.json();
+    const results: Record<string, any> = createData?.results ?? {};
+
+    // 2) POST each file as multipart/form-data to its presigned S3 bucket.
+    const attachmentUrls: string[] = [];
+    const fileUuids: string[] = [];
+    for (const [clientUuid, info] of Object.entries(results)) {
+      const file = local.get(clientUuid);
+      if (!file) continue;
+
+      const s3BucketUrl: string | undefined = info?.s3_bucket_url;
+      const s3ObjectUrl: string | undefined = info?.s3_object_url;
+      const fileUuid: string | undefined = info?.file_uuid;
+      if (!s3BucketUrl || !s3ObjectUrl || !fileUuid) {
+        throw new Error(`Incomplete upload details returned for ${file.filename}`);
+      }
+
+      const form = new FormData();
+      for (const [key, value] of Object.entries(info?.fields ?? {})) {
+        form.append(key, String(value));
+      }
+      form.append(
+        "file",
+        new Blob([new Uint8Array(file.bytes)], { type: file.contentType }),
+        file.filename
+      );
+
+      const uploadRes = await fetch(s3BucketUrl, {
+        method: "POST",
+        headers: { origin: BASE_URL },
+        body: form,
+      });
+      if (!uploadRes.ok) {
+        throw new Error(`Failed to upload ${file.filename}: ${uploadRes.status} ${uploadRes.statusText}`);
+      }
+
+      attachmentUrls.push(s3ObjectUrl);
+      fileUuids.push(fileUuid);
+    }
+
+    if (attachmentUrls.length !== filePaths.length) {
+      throw new Error(`Perplexity did not return upload details for all ${filePaths.length} file(s)`);
+    }
+
+    // 3) Tell Perplexity the uploads are ready, and consume the whole stream —
+    // files are only usable in an ask once this SSE request completes.
+    if (fileUuids.length > 0) {
+      const subscribeUrl = `${BASE_URL}/rest/sse/attachment_processing/subscribe`;
+      const subscribeRes = await fetch(subscribeUrl, {
+        method: "POST",
+        headers: this.headers({
+          accept: "text/event-stream",
+          "content-type": "application/json",
+          "x-perplexity-request-endpoint": subscribeUrl,
+          "x-perplexity-request-reason": "ask-input-inner-home",
+          "x-perplexity-request-try-number": "1",
+        }),
+        body: JSON.stringify({ file_uuids: fileUuids }),
+      });
+      if (!subscribeRes.ok) {
+        throw new Error(
+          `Failed to process attachments: ${subscribeRes.status} ${subscribeRes.statusText}`
+        );
+      }
+      await subscribeRes.text();
+    }
+
+    return attachmentUrls;
   }
 
   private async _search(
     query: string,
     opts: { mode?: string; model?: string; focus?: string } | undefined,
-    attachments: Array<{
-      type: string;
-      name: string;
-      mime_type: string;
-      data: string;
-    }>
+    attachments: string[]
   ): Promise<SearchResult> {
     const frontendUuid = randomUUID();
     const contextUuid = randomUUID();
@@ -208,6 +303,7 @@ export class PerplexityClient {
       query_str: query,
       params: {
         attachments,
+        source: "default",
         language: "en-US",
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         search_focus: opts?.focus ?? "internet",
