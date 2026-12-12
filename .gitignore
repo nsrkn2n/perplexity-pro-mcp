@@ -1,5 +1,6 @@
 node_modules/
 dist/
+result
 *.har
 .env
 .idea/
