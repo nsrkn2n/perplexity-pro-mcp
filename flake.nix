@@ -7,8 +7,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-    in {
-      packages.${system}.default = pkgs.buildNpmPackage {
+      package = pkgs.buildNpmPackage {
         pname = "perplexity-pro-mcp";
         version = "1.0.1";
         src = ./.;
@@ -16,6 +15,12 @@
         postInstall = ''
           ln -sf $out/bin/perplexity-pro-mcp $out/bin/perplexity-mcp
         '';
+      };
+    in {
+      packages.${system}.default = package;
+      apps.${system}.default = {
+        type = "app";
+        program = "${package}/bin/perplexity-pro-mcp";
       };
     };
 }
