@@ -22,7 +22,10 @@ server.tool(
   {
     query: z.string().describe("Search query"),
     mode: z.enum(["copilot", "concise"]).default("copilot").describe("copilot = deep multi-step search, concise = quick answer"),
-    model: z.enum(["pplx_pro", "pplx_alpha"]).default("pplx_pro").describe("Model to use"),
+    model: z
+      .enum(["pplx_pro", "pplx_alpha", "geminineon"])
+      .default("pplx_pro")
+      .describe("Model to use: pplx_pro (default Pro router), pplx_alpha (Deep Research), geminineon (Gemini Neon)"),
     focus: z.enum(["internet", "academic", "writing", "youtube", "reddit"]).default("internet").describe("Search focus"),
     file_paths: z.array(z.string()).optional().describe("Optional local file paths to upload (absolute or relative). ALL file types are accepted; unrecognized extensions are sent as application/octet-stream."),
   },
@@ -45,6 +48,8 @@ server.tool(
         text += `- ${q}\n`;
       }
     }
+    const usedModel = result.display_model ?? result.user_selected_model;
+    if (usedModel) text += `\nModel used: ${usedModel}\n`;
 
     return { content: [{ type: "text", text }] };
   }
@@ -86,7 +91,10 @@ server.tool(
     query: z.string().describe("Follow-up question"),
     thread_uuid: z.string().describe("Thread UUID from a previous perplexity_search result"),
     mode: z.enum(["copilot", "concise"]).default("copilot").describe("deep search, concise = quick"),
-    model: z.enum(["pplx_pro", "pplx_alpha"]).default("pplx_pro").describe("Model to use"),
+    model: z
+      .enum(["pplx_pro", "pplx_alpha", "geminineon"])
+      .default("pplx_pro")
+      .describe("Model to use: pplx_pro (default Pro router), pplx_alpha (Deep Research), geminineon (Gemini Neon)"),
     focus: z.enum(["internet", "academic", "writing", "youtube", "reddit"]).default("internet").describe("Search focus"),
   },
   async ({ query, thread_uuid, mode, model, focus }) => {
@@ -99,6 +107,8 @@ server.tool(
         text += `- [${s.name}](${s.url})\n`;
       }
     }
+    const usedModel = result.display_model ?? result.user_selected_model;
+    if (usedModel) text += `\nModel used: ${usedModel}\n`;
 
     return { content: [{ type: "text", text }] };
   }

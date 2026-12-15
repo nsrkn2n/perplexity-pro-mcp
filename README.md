@@ -54,7 +54,7 @@ claude mcp add perplexity -e PERPLEXITY_COOKIE="<full cookie string>" -- npx -y 
 
 - `query` — search query
 - `mode` — `copilot` (deep multi-step) or `concise` (quick)
-- `model` — `pplx_pro` or `pplx_alpha`
+- `model` — `pplx_pro` (default Pro router), `pplx_alpha` (Deep Research), or `geminineon` (Gemini Neon)
 - `focus` — `internet`, `academic`, `writing`, `youtube`, `reddit`
 
 ### perplexity_follow_up

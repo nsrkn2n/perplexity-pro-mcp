@@ -81,6 +81,8 @@ export interface SearchResult {
   thread_uuid: string;
   entry_uuid: string;
   pro_search_mode: string | null;
+  display_model: string | null;
+  user_selected_model: string | null;
 }
 
 export interface Thread {
@@ -441,6 +443,8 @@ export class PerplexityClient {
       thread_uuid: finalData.thread_url_slug ?? finalData.backend_uuid ?? "",
       entry_uuid: finalData.uuid ?? "",
       pro_search_mode: finalData._extras?.pro_search_mode ?? null,
+      display_model: finalData.display_model ?? null,
+      user_selected_model: finalData.user_selected_model ?? null,
     };
   }
 
