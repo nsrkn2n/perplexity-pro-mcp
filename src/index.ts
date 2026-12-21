@@ -16,16 +16,21 @@ const server = new McpServer({
   version: "1.0.0",
 });
 
+const modelSchema = z
+  .string()
+  .min(1)
+  .default("pplx_pro")
+  .describe(
+    "Any Perplexity model_preference value, e.g. pplx_pro (default Pro router), pplx_alpha (Deep Research), geminineon (Gemini Neon), or geminihelium (Gemini Helium)"
+  );
+
 server.tool(
   "perplexity_search",
   "Search the web using Perplexity AI Pro. Returns a detailed answer with citations and sources. Optionally upload local files (any file type) to be analyzed alongside the search query.",
   {
     query: z.string().describe("Search query"),
     mode: z.enum(["copilot", "concise"]).default("copilot").describe("copilot = deep multi-step search, concise = quick answer"),
-    model: z
-      .enum(["pplx_pro", "pplx_alpha", "geminineon"])
-      .default("pplx_pro")
-      .describe("Model to use: pplx_pro (default Pro router), pplx_alpha (Deep Research), geminineon (Gemini Neon)"),
+    model: modelSchema,
     focus: z.enum(["internet", "academic", "writing", "youtube", "reddit"]).default("internet").describe("Search focus"),
     file_paths: z.array(z.string()).optional().describe("Optional local file paths to upload (absolute or relative). ALL file types are accepted; unrecognized extensions are sent as application/octet-stream."),
   },
@@ -91,10 +96,7 @@ server.tool(
     query: z.string().describe("Follow-up question"),
     thread_uuid: z.string().describe("Thread UUID from a previous perplexity_search result"),
     mode: z.enum(["copilot", "concise"]).default("copilot").describe("deep search, concise = quick"),
-    model: z
-      .enum(["pplx_pro", "pplx_alpha", "geminineon"])
-      .default("pplx_pro")
-      .describe("Model to use: pplx_pro (default Pro router), pplx_alpha (Deep Research), geminineon (Gemini Neon)"),
+    model: modelSchema,
     focus: z.enum(["internet", "academic", "writing", "youtube", "reddit"]).default("internet").describe("Search focus"),
   },
   async ({ query, thread_uuid, mode, model, focus }) => {

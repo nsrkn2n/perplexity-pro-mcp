@@ -7,6 +7,15 @@ const NO_TIMEOUT_AGENT = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 
 const BASE_URL = "https://www.perplexity.ai";
 
+const SUPPORTED_BLOCK_USE_CASES = [
+  "answer_modes",
+  "media_items",
+  "knowledge_cards",
+  "search_result_widgets",
+  "inline_images",
+  "workflow_steps",
+];
+
 const MIME_MAP: Record<string, string> = {
   ".pdf": "application/pdf",
   ".doc": "application/msword",
@@ -321,13 +330,7 @@ export class PerplexityClient {
         is_incognito: false,
         use_schematized_api: true,
         send_back_text_in_streaming_api: false,
-        supported_block_use_cases: [
-          "answer_modes",
-          "media_items",
-          "knowledge_cards",
-          "search_result_widgets",
-          "inline_images",
-        ],
+        supported_block_use_cases: SUPPORTED_BLOCK_USE_CASES,
         version: "2.18",
       },
     };
@@ -427,10 +430,46 @@ export class PerplexityClient {
       answer = chunks.join("");
     }
 
-    // Blocks-based source extraction (research-mode responses).
+    // Workflow-mode (e.g. Gemini Helium): the answer is a WORKFLOW_ITEM_TEXT
+    // item inside workflow_block.steps, with token chunks in text_payload.
+    if (!answer) {
+      const answerTexts: string[] = [];
+      const allTexts: string[] = [];
+      for (const block of blocks) {
+        const steps = block?.workflow_block?.steps;
+        if (!Array.isArray(steps)) continue;
+        for (const step of steps) {
+          const items = step?.items;
+          if (!Array.isArray(items)) continue;
+          for (const item of items) {
+            if (item?.type !== "WORKFLOW_ITEM_TEXT") continue;
+            const tp = item?.payload?.text_payload;
+            const text =
+              typeof tp?.text === "string" && tp.text
+                ? tp.text
+                : Array.isArray(tp?.chunks)
+                  ? tp.chunks.map((c: any) => (typeof c === "string" ? c : (c?.text ?? ""))).join("")
+                  : "";
+            if (!text) continue;
+            allTexts.push(text);
+            if (item?.variant === "answer" || tp?.variant === "answer") answerTexts.push(text);
+          }
+        }
+      }
+      answer = (answerTexts.length > 0 ? answerTexts : allTexts).join("\n\n");
+    }
+
+    // Blocks-based source extraction (research/workflow responses).
     if (sources.length === 0) {
       for (const block of blocks) {
         for (const wr of block?.web_result_block?.web_results ?? []) pushSource(wr);
+        for (const wr of block?.sources_mode_block?.web_results ?? []) pushSource(wr);
+        for (const step of block?.workflow_block?.steps ?? []) {
+          for (const item of step?.items ?? []) {
+            if (item?.type !== "WORKFLOW_ITEM_SOURCES") continue;
+            for (const wr of item?.payload?.sources_payload?.sources ?? []) pushSource(wr);
+          }
+        }
       }
     }
 
@@ -485,13 +524,7 @@ export class PerplexityClient {
         is_incognito: false,
         use_schematized_api: true,
         send_back_text_in_streaming_api: false,
-        supported_block_use_cases: [
-          "answer_modes",
-          "media_items",
-          "knowledge_cards",
-          "search_result_widgets",
-          "inline_images",
-        ],
+        supported_block_use_cases: SUPPORTED_BLOCK_USE_CASES,
         version: "2.18",
       },
     };
@@ -644,13 +677,7 @@ export class PerplexityClient {
         is_incognito: false,
         use_schematized_api: true,
         send_back_text_in_streaming_api: false,
-        supported_block_use_cases: [
-          "answer_modes",
-          "media_items",
-          "knowledge_cards",
-          "search_result_widgets",
-          "inline_images",
-        ],
+        supported_block_use_cases: SUPPORTED_BLOCK_USE_CASES,
         version: "2.18",
       },
     };
